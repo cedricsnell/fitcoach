@@ -1,5 +1,5 @@
-import { useState, useCallback, useEffect } from 'react';
-import { View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, Alert } from 'react-native';
+import { useState, useCallback } from 'react';
+import { View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,15 +8,28 @@ import { format } from 'date-fns';
 import { useAuthStore } from '@/store/authStore';
 import { useNutritionStore } from '@/store/nutritionStore';
 import { searchFoods, getFoodByBarcode, calcMacrosForServing } from '@/lib/openfoods';
+import { computeRemainingMacros } from '@/lib/mealplanner';
+import { checkProductCompatibility } from '@/lib/supplementCheck';
+import type { SupplementCheckResult } from '@/lib/supplementCheck';
 import { supabase } from '@/lib/supabase';
 import { Colors } from '@/constants/colors';
 import { MEAL_SLOT_LABELS, MEAL_SLOTS } from '@/constants/nutrition';
 import type { Food, MealSlot } from '@/types';
 
+// ── Verdict UI config ──────────────────────────────────────────────────────────
+
+const VERDICT_CONFIG = {
+  compatible: { color: '#22c55e', icon: 'checkmark-circle' as const, label: 'Compatible' },
+  caution:    { color: '#f59e0b', icon: 'warning' as const,           label: 'Caution' },
+  avoid:      { color: '#ef4444', icon: 'close-circle' as const,      label: 'Avoid' },
+};
+
+// ── Screen ─────────────────────────────────────────────────────────────────────
+
 export default function LogScreen() {
   const { slot: initialSlot } = useLocalSearchParams<{ slot?: MealSlot }>();
-  const { session } = useAuthStore();
-  const { addFoodEntry } = useNutritionStore();
+  const { session, profile } = useAuthStore();
+  const { addFoodEntry, todayPlan, actuals } = useNutritionStore();
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Food[]>([]);
@@ -25,6 +38,8 @@ export default function LogScreen() {
   const [selectedSlot, setSelectedSlot] = useState<MealSlot>(initialSlot ?? 'breakfast');
   const [servingQty, setServingQty] = useState('1');
   const [selectedFood, setSelectedFood] = useState<Food | null>(null);
+  const [verdict, setVerdict] = useState<SupplementCheckResult | null>(null);
+  const [checkingVerdict, setCheckingVerdict] = useState(false);
 
   const [permission, requestPermission] = useCameraPermissions();
 
@@ -59,6 +74,25 @@ export default function LogScreen() {
 
     setSelectedFood(food);
     setResults([]);
+
+    // AI compatibility check — runs in parallel with food card display
+    if (profile) {
+      setCheckingVerdict(true);
+      try {
+        const remaining = todayPlan
+          ? computeRemainingMacros({ ...todayPlan, actuals })
+          : undefined;
+        const result = await checkProductCompatibility(food, profile, remaining
+          ? { calories: remaining.calories, protein_g: remaining.protein_g, carbs_g: remaining.carbs_g, fat_g: remaining.fat_g }
+          : undefined
+        );
+        setVerdict(result);
+      } catch {
+        // Silently skip — the scan still works without a verdict
+      } finally {
+        setCheckingVerdict(false);
+      }
+    }
   }
 
   async function handleLogFood(food: Food) {
@@ -103,6 +137,8 @@ export default function LogScreen() {
     Alert.alert('Logged!', `${food.name} added to ${MEAL_SLOT_LABELS[selectedSlot]}`);
   }
 
+  // ── Camera scanning view ─────────────────────────────────────────────────────
+
   if (scanning) {
     return (
       <SafeAreaView style={styles.container} edges={['top']}>
@@ -118,14 +154,96 @@ export default function LogScreen() {
     );
   }
 
+  // ── Main log view ────────────────────────────────────────────────────────────
+
+  const showModal = checkingVerdict || verdict !== null;
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
+
+      {/* ── Scan verdict modal ────────────────────────────────────────────────── */}
+      <Modal
+        visible={showModal}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => { if (!checkingVerdict) setVerdict(null); }}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+
+            {checkingVerdict ? (
+              /* Loading state */
+              <View style={styles.checkingState}>
+                <ActivityIndicator color={Colors.primary} size="large" />
+                <Text style={styles.checkingText}>Checking compatibility with your protocol…</Text>
+              </View>
+
+            ) : verdict ? (
+              /* Verdict state */
+              <>
+                <View style={[
+                  styles.verdictBadge,
+                  {
+                    backgroundColor: VERDICT_CONFIG[verdict.verdict].color + '18',
+                    borderColor: VERDICT_CONFIG[verdict.verdict].color + '50',
+                  }
+                ]}>
+                  <Ionicons
+                    name={VERDICT_CONFIG[verdict.verdict].icon}
+                    size={32}
+                    color={VERDICT_CONFIG[verdict.verdict].color}
+                  />
+                  <Text style={[styles.verdictLabel, { color: VERDICT_CONFIG[verdict.verdict].color }]}>
+                    {VERDICT_CONFIG[verdict.verdict].label}
+                  </Text>
+                </View>
+
+                <Text style={styles.verdictHeadline}>{verdict.headline}</Text>
+                <Text style={styles.verdictReason}>{verdict.reason}</Text>
+
+                {verdict.macro_fit && (
+                  <View style={styles.macroFitRow}>
+                    <Ionicons name="bar-chart-outline" size={14} color={Colors.primary} />
+                    <Text style={styles.macroFitText}>{verdict.macro_fit}</Text>
+                  </View>
+                )}
+
+                {verdict.flag_detail && (
+                  <View style={[
+                    styles.flagRow,
+                    { borderColor: VERDICT_CONFIG[verdict.verdict].color + '50' }
+                  ]}>
+                    <Ionicons
+                      name="alert-circle-outline"
+                      size={14}
+                      color={VERDICT_CONFIG[verdict.verdict].color}
+                    />
+                    <Text style={[styles.flagText, { color: VERDICT_CONFIG[verdict.verdict].color }]}>
+                      {verdict.flag_detail}
+                    </Text>
+                  </View>
+                )}
+
+                <TouchableOpacity
+                  style={[styles.verdictButton, { backgroundColor: VERDICT_CONFIG[verdict.verdict].color }]}
+                  onPress={() => setVerdict(null)}
+                >
+                  <Text style={styles.verdictButtonText}>Got it</Text>
+                </TouchableOpacity>
+              </>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Header ───────────────────────────────────────────────────────────── */}
       <View style={styles.header}>
         <Text style={styles.title}>Log Food</Text>
         <Text style={styles.date}>{format(new Date(), 'EEEE, MMM d')}</Text>
       </View>
 
-      {/* Meal slot selector */}
+      {/* ── Meal slot selector ────────────────────────────────────────────────── */}
       <FlatList
         horizontal
         data={MEAL_SLOTS}
@@ -145,7 +263,7 @@ export default function LogScreen() {
         )}
       />
 
-      {/* Search bar */}
+      {/* ── Search bar ────────────────────────────────────────────────────────── */}
       <View style={styles.searchRow}>
         <View style={styles.searchBar}>
           <Ionicons name="search" size={18} color={Colors.textTertiary} />
@@ -170,7 +288,7 @@ export default function LogScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Selected food confirmation */}
+      {/* ── Selected food confirmation ────────────────────────────────────────── */}
       {selectedFood && (
         <View style={styles.selectedCard}>
           <View style={{ flex: 1 }}>
@@ -199,7 +317,7 @@ export default function LogScreen() {
         </View>
       )}
 
-      {/* Results */}
+      {/* ── Results ───────────────────────────────────────────────────────────── */}
       <FlatList
         data={results}
         keyExtractor={(f) => f.id}
@@ -222,6 +340,8 @@ export default function LogScreen() {
     </SafeAreaView>
   );
 }
+
+// ── Styles ─────────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
@@ -255,4 +375,98 @@ const styles = StyleSheet.create({
   resultBrand: { fontSize: 12, color: Colors.textTertiary },
   resultCalories: { fontSize: 13, color: Colors.textSecondary },
   empty: { textAlign: 'center', color: Colors.textTertiary, padding: 40, fontSize: 14 },
+
+  // ── Verdict modal ──────────────────────────────────────────────────────────
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  modalCard: {
+    width: '100%',
+    backgroundColor: Colors.surfaceElevated,
+    borderRadius: 20,
+    padding: 24,
+    gap: 14,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  checkingState: {
+    alignItems: 'center',
+    gap: 16,
+    paddingVertical: 8,
+  },
+  checkingText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+  },
+  verdictBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    alignSelf: 'flex-start',
+  },
+  verdictLabel: {
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  verdictHeadline: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: Colors.textPrimary,
+    lineHeight: 23,
+  },
+  verdictReason: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    lineHeight: 21,
+  },
+  macroFitRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    backgroundColor: Colors.primaryDim,
+    borderRadius: 10,
+    padding: 10,
+  },
+  macroFitText: {
+    flex: 1,
+    fontSize: 13,
+    color: Colors.primary,
+    lineHeight: 18,
+    fontWeight: '500',
+  },
+  flagRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+  },
+  flagText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 18,
+  },
+  verdictButton: {
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  verdictButtonText: {
+    color: '#fff',
+    fontWeight: '800',
+    fontSize: 15,
+  },
 });
