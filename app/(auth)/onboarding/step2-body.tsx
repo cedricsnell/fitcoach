@@ -29,7 +29,7 @@ export default function Step2Body() {
   }
 
   return (
-    <OnboardingShell step={2} totalSteps={5} title="Your body stats" subtitle="Used to calculate your calorie targets using Mifflin-St Jeor." onNext={handleNext} nextDisabled={!valid}>
+    <OnboardingShell step={2} totalSteps={6} title="Your body stats" subtitle="Used to calculate your calorie targets using Mifflin-St Jeor." onNext={handleNext} nextDisabled={!valid}>
       <View style={styles.row}>
         <View style={[styles.field, { flex: 1 }]}>
           <Text style={styles.label}>Height (cm)</Text>

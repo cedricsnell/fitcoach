@@ -21,11 +21,68 @@ export interface UserProfile {
   dietary_restrictions: string[];
   meals_per_day: number;
   subscription_status: SubscriptionStatus;
+  onboarding_complete?: boolean;
+  // ── Blueprint fields (added in feat/rich-profile) ─────────────────────────
+  // A physique inspiration name (e.g. "Michele Morrone", "Mark Teixeira") that
+  // anchors aesthetic goals and is passed to the AI coach for context.
+  physique_inspiration?: string;
+  // A short human-readable name for the user's dietary protocol, e.g.
+  // "Teixeira Baseline" — lets the AI reference it by name without restating rules.
+  diet_protocol_name?: string;
+  // The hard rules of that protocol as a string array, e.g.
+  // ["no gluten", "no dairy", "no refined sugar"]. Injected verbatim into CoachContext.
+  diet_protocol_rules?: string[];
+  // Foods the user explicitly enjoys — used to bias AI meal generation.
+  favorite_foods?: string[];
+  // Free-text craving note, e.g. "warm, savory, crunchy evening option".
+  craving_notes?: string;
   created_at: string;
   updated_at: string;
 }
 
 export type SubscriptionStatus = 'active' | 'trialing' | 'inactive' | 'canceled';
+
+// ── Household ─────────────────────────────────────────────────────────────────
+
+/** A secondary person in the household — used for shared dinner portion splitting. */
+export interface HouseholdMember {
+  id: string;
+  user_id: string;
+  name: string;
+  height_cm?: number;
+  weight_kg?: number;
+  goal?: FitnessGoal;
+  diet_type?: DietType;
+  dietary_restrictions?: string[];
+  created_at: string;
+}
+
+// ── Skill Goals ───────────────────────────────────────────────────────────────
+
+export type SkillCategory = 'rings' | 'parallettes' | 'ground' | 'flexibility' | 'striking' | 'other';
+
+export interface SkillGoal {
+  id: string;
+  user_id: string;
+  name: string;                         // e.g. "Strict Ring Muscle-Up"
+  category: SkillCategory;
+  progression_level: number;            // 0–10: 0 = starting, 10 = achieved
+  current_progression_note: string;     // e.g. "At planche lean stage"
+  limiter_note?: string;                // e.g. "Hips not getting up"
+  protocol_reference?: string;          // e.g. "Ido Portal bent-arm methodology"
+  target_date?: string;
+  achieved: boolean;
+  milestones: SkillMilestone[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SkillMilestone {
+  id: string;
+  skill_goal_id: string;
+  note: string;                         // e.g. "First 10-second tuck hold"
+  logged_at: string;
+}
 
 // ── Nutrition ─────────────────────────────────────────────────────────────────
 

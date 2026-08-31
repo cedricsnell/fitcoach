@@ -39,8 +39,8 @@ export default function Step5Health() {
   }
 
   async function handleFinish() {
-    await updateProfile({ onboarding_complete: true });
-    router.replace('/(tabs)');
+    // Step 5 no longer marks onboarding complete — step 6 (Blueprint) does.
+    router.push('/(auth)/onboarding/step6-blueprint');
   }
 
   const integrations = [
@@ -71,7 +71,7 @@ export default function Step5Health() {
   ].filter((i) => i.available);
 
   return (
-    <OnboardingShell step={5} totalSteps={5} title="Connect your devices" subtitle="Optional — FitCoach gets smarter with more data." onNext={handleFinish} nextLabel="Finish Setup">
+    <OnboardingShell step={5} totalSteps={6} title="Connect your devices" subtitle="Optional — FitCoach gets smarter with more data." onNext={handleFinish} nextLabel="Next: Your Blueprint">
       <Text style={styles.hint}>
         Your plan automatically adjusts when you sleep poorly, get sick, or hit the gym. Connect now or skip — you can always add later.
       </Text>

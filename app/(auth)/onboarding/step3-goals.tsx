@@ -32,7 +32,7 @@ export default function Step3Goals() {
   }
 
   return (
-    <OnboardingShell step={3} totalSteps={5} title="Your goal" subtitle="We'll set your calorie and macro targets accordingly." onNext={handleNext}>
+    <OnboardingShell step={3} totalSteps={6} title="Your goal" subtitle="We'll set your calorie and macro targets accordingly." onNext={handleNext}>
       <View style={styles.section}>
         {GOALS.map((g) => (
           <View key={g.value} style={[styles.card, goal === g.value && styles.cardSelected]} >
