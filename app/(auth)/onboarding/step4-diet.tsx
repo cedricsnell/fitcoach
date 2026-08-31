@@ -36,7 +36,7 @@ export default function Step4Diet() {
   }
 
   return (
-    <OnboardingShell step={4} totalSteps={5} title="Dietary preferences" subtitle="Your meal plan will be built around these." onNext={handleNext}>
+    <OnboardingShell step={4} totalSteps={6} title="Dietary preferences" subtitle="Your meal plan will be built around these." onNext={handleNext}>
       <Text style={styles.sectionLabel}>Diet style</Text>
       <View style={styles.grid}>
         {DIETS.map((d) => (

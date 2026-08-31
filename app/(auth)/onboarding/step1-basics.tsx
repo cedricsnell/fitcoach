@@ -21,7 +21,7 @@ export default function Step1Basics() {
   const valid = name.trim().length > 0 && parseInt(age) >= 13 && parseInt(age) <= 100;
 
   return (
-    <OnboardingShell step={1} totalSteps={5} title="Let's get to know you" subtitle="This helps us build your personalized plan." onNext={handleNext} nextDisabled={!valid}>
+    <OnboardingShell step={1} totalSteps={6} title="Let's get to know you" subtitle="This helps us build your personalized plan." onNext={handleNext} nextDisabled={!valid}>
       <View style={styles.field}>
         <Text style={styles.label}>Your first name</Text>
         <TextInput

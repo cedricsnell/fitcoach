@@ -7,8 +7,9 @@ import { useAuthStore } from '@/store/authStore';
 import { useNutritionStore } from '@/store/nutritionStore';
 import { useCoachStore } from '@/store/coachStore';
 import { sendCoachMessage, loadConversationHistory, saveCoachMessage, buildQuickPrompt } from '@/lib/coach';
+import { computeRemainingMacros } from '@/lib/mealplanner';
 import { Colors } from '@/constants/colors';
-import type { CoachMessage } from '@/types';
+import type { CoachMessage, MacroTargets } from '@/types';
 
 const QUICK_PROMPTS = [
   { label: '🍽️ Restaurant tonight', key: 'restaurant' },
@@ -81,17 +82,42 @@ export default function CoachScreen() {
     }
   }, [input, userId, profile, todayPlan, actuals, messages]);
 
+  // Derive remaining macros from today's logged food
+  const remaining: MacroTargets | null = todayPlan
+    ? computeRemainingMacros({ ...todayPlan, actuals })
+    : null;
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
         <View style={styles.coachAvatar}>
-          <Text style={styles.coachEmoji}>🤖</Text>
+          <Text style={styles.coachEmoji}>💪</Text>
         </View>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text style={styles.title}>FitCoach AI</Text>
           <Text style={styles.subtitle}>Your personal nutrition coach, 24/7</Text>
         </View>
       </View>
+
+      {/* ── Macro context bar ─────────────────────────────────── */}
+      {remaining && (
+        <View style={styles.macroBar}>
+          <MacroChip label="Cal left" value={Math.round(remaining.calories)} color={Colors.primary} />
+          <MacroChip label="Protein" value={Math.round(remaining.protein_g)} unit="g" color={Colors.protein} />
+          <MacroChip label="Carbs" value={Math.round(remaining.carbs_g)} unit="g" color={Colors.carbs} />
+          <MacroChip label="Fat" value={Math.round(remaining.fat_g)} unit="g" color={Colors.fat} />
+        </View>
+      )}
+
+      {/* ── Blueprint context pill ────────────────────────────── */}
+      {profile?.physique_inspiration && messages.length === 0 && (
+        <View style={styles.blueprintPill}>
+          <Text style={styles.blueprintText}>
+            Coaching toward <Text style={styles.blueprintHighlight}>{profile.physique_inspiration}</Text>
+            {profile.diet_protocol_name ? ` · ${profile.diet_protocol_name}` : ''}
+          </Text>
+        </View>
+      )}
 
       {messages.length === 0 && (
         <View style={styles.emptyState}>
@@ -159,6 +185,24 @@ export default function CoachScreen() {
   );
 }
 
+function MacroChip({ label, value, unit, color }: { label: string; value: number; unit?: string; color: string }) {
+  const isNeg = value < 0;
+  return (
+    <View style={chipStyles.chip}>
+      <Text style={[chipStyles.value, { color: isNeg ? Colors.error : color }]}>
+        {isNeg ? '-' : ''}{Math.abs(value)}{unit ?? ''}
+      </Text>
+      <Text style={chipStyles.label}>{label}</Text>
+    </View>
+  );
+}
+
+const chipStyles = StyleSheet.create({
+  chip: { alignItems: 'center', flex: 1 },
+  value: { fontSize: 15, fontWeight: '800' },
+  label: { fontSize: 10, color: Colors.textTertiary, marginTop: 1, textTransform: 'uppercase', letterSpacing: 0.4 },
+});
+
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 20, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: Colors.border },
@@ -166,6 +210,28 @@ const styles = StyleSheet.create({
   coachEmoji: { fontSize: 20 },
   title: { fontSize: 16, fontWeight: '800', color: Colors.textPrimary },
   subtitle: { fontSize: 12, color: Colors.textTertiary },
+  macroBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    backgroundColor: Colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  blueprintPill: {
+    marginHorizontal: 16,
+    marginTop: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: Colors.primaryDim,
+    borderRadius: 100,
+    borderWidth: 1,
+    borderColor: Colors.primary + '50',
+    alignSelf: 'flex-start',
+  },
+  blueprintText: { fontSize: 12, color: Colors.textSecondary },
+  blueprintHighlight: { color: Colors.primary, fontWeight: '700' },
   emptyState: { padding: 24, gap: 12 },
   emptyTitle: { fontSize: 18, fontWeight: '800', color: Colors.textPrimary },
   emptyBody: { fontSize: 14, color: Colors.textSecondary, lineHeight: 21 },
