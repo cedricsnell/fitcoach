@@ -194,3 +194,59 @@ export interface RenphoData {
   bmi: number;
   bmr: number;
 }
+
+// ── Skill Goals ───────────────────────────────────────────────────────────────
+
+export type SkillCategory = 'rings' | 'parallettes' | 'ground' | 'flexibility' | 'striking' | 'other';
+
+export interface SkillGoal {
+  id: string;
+  user_id: string;
+  name: string;
+  category: SkillCategory;
+  progression_level: number;        // 0–10
+  current_progression_note: string;
+  limiter_note?: string;
+  protocol_reference?: string;
+  target_date?: string;
+  achieved: boolean;
+  milestones: SkillMilestone[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SkillMilestone {
+  id: string;
+  skill_goal_id: string;
+  note: string;
+  logged_at: string;
+}
+
+// ── Household ─────────────────────────────────────────────────────────────────
+
+export interface HouseholdMember {
+  id: string;
+  user_id: string;
+  name: string;
+  height_cm?: number;
+  weight_kg?: number;
+  goal?: FitnessGoal;
+  diet_type?: DietType;
+  dietary_restrictions?: string[];
+  created_at: string;
+}
+
+// ── Blueprint (rich onboarding) ───────────────────────────────────────────────
+
+// Extended fields on UserProfile — added during blueprint onboarding step.
+// These live as nullable columns on the profiles table.
+declare module './index' {
+  interface UserProfile {
+    physique_inspiration?: string;
+    diet_protocol_name?: string;
+    diet_protocol_rules?: string[];
+    favorite_foods?: string[];
+    craving_notes?: string;
+    onboarding_complete?: boolean;
+  }
+}
