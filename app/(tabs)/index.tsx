@@ -12,6 +12,7 @@ import { MealCard } from '@/components/MealCard';
 import { Colors } from '@/constants/colors';
 import { calculateMacroTargets } from '@/constants/nutrition';
 import { generateMealPlan, getTodayPlan, adjustPlanForSignals } from '@/lib/mealplanner';
+import { savePlanTemplate } from '@/lib/planTemplates';
 import { fetchOuraSleepData, fetchOuraActivityData, isOuraConnected } from '@/lib/oura';
 import { fetchHealthKitDailySignals, fetchHealthKitSleep } from '@/lib/healthkit';
 import { supabase } from '@/lib/supabase';
@@ -96,6 +97,25 @@ export default function TodayScreen() {
     await loadData();
     setRefreshing(false);
   }, [loadData]);
+
+  async function handleSaveTemplate() {
+    if (!todayPlan || !userId) return;
+    Alert.prompt(
+      'Save as Template',
+      'Name this meal plan so you can reuse it later.',
+      async (name) => {
+        if (!name?.trim()) return;
+        try {
+          await savePlanTemplate(userId, todayPlan, name.trim());
+          Alert.alert('Saved', `"${name.trim()}" added to My Templates.`);
+        } catch {
+          Alert.alert('Error', 'Could not save the template. Please try again.');
+        }
+      },
+      'plain-text',
+      '',
+    );
+  }
 
   async function handleMarkComplete(mealId: string) {
     if (!todayPlan) return;
@@ -197,7 +217,15 @@ export default function TodayScreen() {
 
         {/* Today's meal plan */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Today's Meal Plan</Text>
+          <View style={styles.sectionRow}>
+            <Text style={styles.sectionTitle}>Today's Meal Plan</Text>
+            {todayPlan?.meals?.length ? (
+              <TouchableOpacity style={styles.saveTemplateButton} onPress={handleSaveTemplate}>
+                <Ionicons name="bookmark-outline" size={14} color={Colors.primary} />
+                <Text style={styles.saveTemplateText}>Save Template</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
           {generating && <Text style={styles.generating}>✨ Generating your personalized plan...</Text>}
           {todayPlan?.meals.map((meal) => (
             <MealCard
@@ -265,7 +293,10 @@ const styles = StyleSheet.create({
   signalEmoji: { fontSize: 14 },
   signalValue: { fontSize: 13, color: Colors.textPrimary, fontWeight: '600' },
   section: { gap: 12 },
+  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sectionTitle: { fontSize: 17, fontWeight: '800', color: Colors.textPrimary },
+  saveTemplateButton: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 100, borderWidth: 1, borderColor: Colors.primary, backgroundColor: Colors.primaryDim },
+  saveTemplateText: { fontSize: 12, color: Colors.primary, fontWeight: '700' },
   generating: { fontSize: 14, color: Colors.primary, textAlign: 'center', paddingVertical: 20 },
   generateButton: { backgroundColor: Colors.primary, borderRadius: 12, padding: 16, alignItems: 'center' },
   generateButtonText: { color: '#000', fontWeight: '700', fontSize: 15 },

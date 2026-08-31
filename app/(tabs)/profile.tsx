@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Alert, Switch, Platform } from 'react-native';
+import { useState, useEffect } from 'react';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Alert, Switch, Platform, Share } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
@@ -7,6 +7,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '@/store/authStore';
 import { isOuraConnected, disconnectOura } from '@/lib/oura';
 import { parseRenphoCSV, renphoToBodyMetric } from '@/lib/renpho';
+import { loadPlanTemplates, deletePlanTemplate, generateGroceryList, groceryListToText } from '@/lib/planTemplates';
+import type { PlanTemplate } from '@/lib/planTemplates';
 import { supabase } from '@/lib/supabase';
 import { Colors } from '@/constants/colors';
 import { calculateMacroTargets, calculateTDEE } from '@/constants/nutrition';
@@ -14,9 +16,13 @@ import { calculateMacroTargets, calculateTDEE } from '@/constants/nutrition';
 export default function ProfileScreen() {
   const { profile, signOut, session } = useAuthStore();
   const [ouraConnected, setOuraConnected] = useState(false);
+  const [templates, setTemplates] = useState<PlanTemplate[]>([]);
   const userId = session?.user?.id;
 
-  useState(() => { isOuraConnected().then(setOuraConnected); });
+  useEffect(() => { isOuraConnected().then(setOuraConnected); }, []);
+  useEffect(() => {
+    if (userId) loadPlanTemplates(userId).then(setTemplates).catch(() => {});
+  }, [userId]);
 
   const macros = profile ? calculateMacroTargets(profile) : null;
   const tdee = profile ? calculateTDEE(profile) : null;
@@ -49,6 +55,30 @@ export default function ProfileScreen() {
         text: 'Disconnect',
         style: 'destructive',
         onPress: async () => { await disconnectOura(); setOuraConnected(false); },
+      },
+    ]);
+  }
+
+  async function handleShareGroceryList(template: PlanTemplate) {
+    try {
+      const list = generateGroceryList(template);
+      const text = groceryListToText(list);
+      await Share.share({ message: text, title: `Grocery list — ${template.name}` });
+    } catch {
+      Alert.alert('Error', 'Could not generate the grocery list.');
+    }
+  }
+
+  async function handleDeleteTemplate(template: PlanTemplate) {
+    Alert.alert('Delete Template', `Delete "${template.name}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          await deletePlanTemplate(template.id);
+          setTemplates((prev) => prev.filter((t) => t.id !== template.id));
+        },
       },
     ]);
   }
@@ -142,6 +172,36 @@ export default function ProfileScreen() {
             </View>
             <Text style={styles.integrationAction}>Import CSV</Text>
           </TouchableOpacity>
+        </View>
+
+        {/* My Templates */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>My Templates</Text>
+          {templates.length === 0 ? (
+            <View style={styles.emptyTemplates}>
+              <Text style={styles.emptyTemplatesText}>
+                No templates saved yet. After your plan generates, tap "Save Template" on the Today tab.
+              </Text>
+            </View>
+          ) : (
+            templates.map((t) => (
+              <View key={t.id} style={styles.templateRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.templateName}>{t.name}</Text>
+                  <Text style={styles.templateMeta}>
+                    {t.tag ? `${t.tag} · ` : ''}{t.meal_count} meals · {t.targets.calories} kcal/day
+                  </Text>
+                </View>
+                <TouchableOpacity style={styles.templateAction} onPress={() => handleShareGroceryList(t)}>
+                  <Ionicons name="list-outline" size={16} color={Colors.primary} />
+                  <Text style={styles.templateActionText}>Grocery</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => handleDeleteTemplate(t)} style={styles.deleteButton}>
+                  <Ionicons name="trash-outline" size={16} color={Colors.error} />
+                </TouchableOpacity>
+              </View>
+            ))
+          )}
         </View>
 
         {/* Subscription */}
@@ -239,4 +299,12 @@ const styles = StyleSheet.create({
   upgradeButtonText: { color: '#000', fontWeight: '800', fontSize: 15 },
   signOutButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 16 },
   signOutText: { color: Colors.error, fontSize: 15, fontWeight: '600' },
+  emptyTemplates: { backgroundColor: Colors.surface, borderRadius: 12, padding: 16, borderWidth: 1, borderColor: Colors.border },
+  emptyTemplatesText: { fontSize: 13, color: Colors.textTertiary, lineHeight: 20 },
+  templateRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: Colors.surface, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: Colors.border, gap: 10 },
+  templateName: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
+  templateMeta: { fontSize: 12, color: Colors.textTertiary, marginTop: 2 },
+  templateAction: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: Colors.primaryDim, borderRadius: 8, borderWidth: 1, borderColor: Colors.primary },
+  templateActionText: { fontSize: 12, color: Colors.primary, fontWeight: '700' },
+  deleteButton: { padding: 6 },
 });
