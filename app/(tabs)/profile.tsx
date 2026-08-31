@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Alert, Switch, Platform } from 'react-native';
+import { useState, useEffect } from 'react';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Alert, Switch, Platform, Modal, TextInput, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
@@ -7,19 +7,39 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '@/store/authStore';
 import { isOuraConnected, disconnectOura } from '@/lib/oura';
 import { parseRenphoCSV, renphoToBodyMetric } from '@/lib/renpho';
+import {
+  loadHousehold, addMember, removeMember,
+  DIET_TYPE_LABELS, COMMON_RESTRICTIONS,
+} from '@/lib/household';
+import type { HouseholdMember } from '@/types';
 import { supabase } from '@/lib/supabase';
 import { Colors } from '@/constants/colors';
 import { calculateMacroTargets, calculateTDEE } from '@/constants/nutrition';
+import type { DietType } from '@/types';
+
+const DIET_TYPES: DietType[] = ['standard', 'vegetarian', 'vegan', 'keto', 'paleo', 'mediterranean'];
 
 export default function ProfileScreen() {
   const { profile, signOut, session } = useAuthStore();
   const [ouraConnected, setOuraConnected] = useState(false);
   const userId = session?.user?.id;
 
-  useState(() => { isOuraConnected().then(setOuraConnected); });
+  // Household state
+  const [members, setMembers] = useState<HouseholdMember[]>([]);
+  const [showAddMember, setShowAddMember] = useState(false);
+  const [memberName, setMemberName] = useState('');
+  const [memberDiet, setMemberDiet] = useState<DietType>('standard');
+  const [memberRestrictions, setMemberRestrictions] = useState<string[]>([]);
+  const [savingMember, setSavingMember] = useState(false);
+
+  // Fixed: useEffect instead of incorrect useState(side-effect) pattern
+  useEffect(() => { isOuraConnected().then(setOuraConnected); }, []);
+  useEffect(() => { if (userId) loadHousehold(userId).then(setMembers).catch(() => {}); }, [userId]);
 
   const macros = profile ? calculateMacroTargets(profile) : null;
   const tdee = profile ? calculateTDEE(profile) : null;
+
+  // ── Handlers ─────────────────────────────────────────────────────────────────
 
   async function handleImportRenpho() {
     try {
@@ -60,10 +80,131 @@ export default function ProfileScreen() {
     ]);
   }
 
+  function resetMemberForm() {
+    setMemberName('');
+    setMemberDiet('standard');
+    setMemberRestrictions([]);
+  }
+
+  async function handleAddMember() {
+    if (!memberName.trim() || !userId) return;
+    setSavingMember(true);
+    try {
+      const m = await addMember(userId, {
+        name: memberName.trim(),
+        diet_type: memberDiet,
+        dietary_restrictions: memberRestrictions,
+      });
+      setMembers((prev) => [...prev, m]);
+      setShowAddMember(false);
+      resetMemberForm();
+    } catch (e: any) {
+      Alert.alert('Error', e.message);
+    } finally {
+      setSavingMember(false);
+    }
+  }
+
+  function handleRemoveMember(id: string, name: string) {
+    Alert.alert(`Remove ${name}?`, 'They will be removed from household-aware cooking suggestions.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await removeMember(id);
+            setMembers((prev) => prev.filter((m) => m.id !== id));
+          } catch (e: any) {
+            Alert.alert('Error', e.message);
+          }
+        },
+      },
+    ]);
+  }
+
+  function toggleRestriction(r: string) {
+    setMemberRestrictions((prev) =>
+      prev.includes(r) ? prev.filter((x) => x !== r) : [...prev, r]
+    );
+  }
+
   if (!profile) return null;
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
+
+      {/* ── Add household member modal ──────────────────────────────────────── */}
+      <Modal
+        visible={showAddMember}
+        transparent
+        animationType="slide"
+        onRequestClose={() => { setShowAddMember(false); resetMemberForm(); }}
+      >
+        <View style={styles.sheetOverlay}>
+          <ScrollView style={styles.sheet} contentContainerStyle={{ paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
+            <Text style={styles.sheetTitle}>Add Household Member</Text>
+
+            <Text style={styles.fieldLabel}>Name</Text>
+            <TextInput
+              style={styles.fieldInput}
+              value={memberName}
+              onChangeText={setMemberName}
+              placeholder="e.g. Partner, Kid, Roommate"
+              placeholderTextColor={Colors.textTertiary}
+              autoFocus
+            />
+
+            <Text style={styles.fieldLabel}>Diet Type</Text>
+            <View style={styles.dietChips}>
+              {DIET_TYPES.map((d) => (
+                <TouchableOpacity
+                  key={d}
+                  style={[styles.dietChip, memberDiet === d && styles.dietChipActive]}
+                  onPress={() => setMemberDiet(d)}
+                >
+                  <Text style={[styles.dietChipText, memberDiet === d && styles.dietChipTextActive]}>
+                    {DIET_TYPE_LABELS[d]}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.fieldLabel}>Dietary Restrictions</Text>
+            <View style={styles.restrictionChips}>
+              {COMMON_RESTRICTIONS.map((r) => (
+                <TouchableOpacity
+                  key={r}
+                  style={[styles.restrictionChip, memberRestrictions.includes(r) && styles.restrictionChipActive]}
+                  onPress={() => toggleRestriction(r)}
+                >
+                  <Text style={[styles.restrictionChipText, memberRestrictions.includes(r) && styles.restrictionChipTextActive]}>
+                    {r}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <View style={styles.sheetActions}>
+              <TouchableOpacity style={styles.sheetCancel} onPress={() => { setShowAddMember(false); resetMemberForm(); }}>
+                <Text style={styles.sheetCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.sheetSave, (!memberName.trim() || savingMember) && { opacity: 0.5 }]}
+                onPress={handleAddMember}
+                disabled={!memberName.trim() || savingMember}
+              >
+                {savingMember
+                  ? <ActivityIndicator color="#000" size="small" />
+                  : <Text style={styles.sheetSaveText}>Add Member</Text>
+                }
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
+        </View>
+      </Modal>
+
+      {/* ── Main scroll ──────────────────────────────────────────────────────── */}
       <ScrollView contentContainerStyle={styles.scroll}>
         {/* Profile header */}
         <View style={styles.profileHeader}>
@@ -144,6 +285,56 @@ export default function ProfileScreen() {
           </TouchableOpacity>
         </View>
 
+        {/* ── Household ──────────────────────────────────────────────────────── */}
+        <View style={styles.section}>
+          <View style={styles.sectionRow}>
+            <Text style={styles.sectionTitle}>Household</Text>
+            <TouchableOpacity style={styles.addMemberBtn} onPress={() => setShowAddMember(true)}>
+              <Ionicons name="add" size={16} color={Colors.primary} />
+              <Text style={styles.addMemberText}>Add</Text>
+            </TouchableOpacity>
+          </View>
+
+          {members.length === 0 ? (
+            <View style={styles.householdEmpty}>
+              <Text style={styles.householdEmptyText}>
+                Add household members so FitCoach can scale dinner portions and account for their dietary restrictions when planning.
+              </Text>
+            </View>
+          ) : (
+            <>
+              {members.map((m) => (
+                <View key={m.id} style={styles.memberCard}>
+                  <View style={styles.memberAvatar}>
+                    <Text style={styles.memberAvatarText}>{m.name.charAt(0).toUpperCase()}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.memberName}>{m.name}</Text>
+                    <View style={styles.memberMeta}>
+                      {m.diet_type && m.diet_type !== 'standard' && (
+                        <View style={styles.dietBadge}>
+                          <Text style={styles.dietBadgeText}>{DIET_TYPE_LABELS[m.diet_type]}</Text>
+                        </View>
+                      )}
+                      {(m.dietary_restrictions ?? []).map((r) => (
+                        <View key={r} style={styles.restrictionBadge}>
+                          <Text style={styles.restrictionBadgeText}>{r}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                  <TouchableOpacity onPress={() => handleRemoveMember(m.id, m.name)} hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}>
+                    <Ionicons name="close-circle-outline" size={20} color={Colors.textTertiary} />
+                  </TouchableOpacity>
+                </View>
+              ))}
+              <Text style={styles.householdNote}>
+                Cooking for {members.length + 1} tonight — FitCoach will scale dinner portions accordingly.
+              </Text>
+            </>
+          )}
+        </View>
+
         {/* Subscription */}
         {profile.subscription_status !== 'active' && (
           <View style={styles.upgradeCard}>
@@ -166,6 +357,8 @@ export default function ProfileScreen() {
     </SafeAreaView>
   );
 }
+
+// ── Sub-components ─────────────────────────────────────────────────────────────
 
 function MacroTarget({ label, value, unit, color }: { label: string; value: string; unit: string; color: string }) {
   return (
@@ -200,6 +393,8 @@ function IntegrationRow({ emoji, name, connected, onPress, actionLabel }: { emoj
   );
 }
 
+// ── Styles ─────────────────────────────────────────────────────────────────────
+
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   scroll: { padding: 24, gap: 20, paddingBottom: 40 },
@@ -212,6 +407,7 @@ const styles = StyleSheet.create({
   subscriptionActive: { borderColor: Colors.primary, backgroundColor: Colors.primaryDim },
   subscriptionText: { fontSize: 13, color: Colors.textPrimary, fontWeight: '600' },
   section: { gap: 12 },
+  sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   sectionTitle: { fontSize: 17, fontWeight: '800', color: Colors.textPrimary },
   macroGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   macroTarget: { backgroundColor: Colors.surface, borderRadius: 12, padding: 14, alignItems: 'center', width: '30%', borderWidth: 1, borderColor: Colors.border },
@@ -239,4 +435,42 @@ const styles = StyleSheet.create({
   upgradeButtonText: { color: '#000', fontWeight: '800', fontSize: 15 },
   signOutButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 16 },
   signOutText: { color: Colors.error, fontSize: 15, fontWeight: '600' },
+
+  // ── Household ──────────────────────────────────────────────────────────────
+  addMemberBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Colors.primaryDim, borderRadius: 100, paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: Colors.primary + '40' },
+  addMemberText: { fontSize: 13, color: Colors.primary, fontWeight: '700' },
+  householdEmpty: { backgroundColor: Colors.surface, borderRadius: 14, padding: 18, borderWidth: 1, borderColor: Colors.border },
+  householdEmptyText: { fontSize: 14, color: Colors.textTertiary, lineHeight: 21 },
+  memberCard: { flexDirection: 'row', alignItems: 'flex-start', backgroundColor: Colors.surface, borderRadius: 14, padding: 14, gap: 12, borderWidth: 1, borderColor: Colors.border },
+  memberAvatar: { width: 38, height: 38, borderRadius: 19, backgroundColor: Colors.primaryDim, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: Colors.primary + '60' },
+  memberAvatarText: { color: Colors.primary, fontWeight: '800', fontSize: 16 },
+  memberName: { fontSize: 15, fontWeight: '700', color: Colors.textPrimary, marginBottom: 6 },
+  memberMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  dietBadge: { backgroundColor: Colors.primaryDim, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: Colors.primary + '40' },
+  dietBadgeText: { fontSize: 11, color: Colors.primary, fontWeight: '700' },
+  restrictionBadge: { backgroundColor: Colors.surface, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: Colors.border },
+  restrictionBadgeText: { fontSize: 11, color: Colors.textSecondary, fontWeight: '500' },
+  householdNote: { fontSize: 13, color: Colors.textTertiary, textAlign: 'center', paddingTop: 4, fontStyle: 'italic' },
+
+  // ── Add member bottom sheet ────────────────────────────────────────────────
+  sheetOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: Colors.surfaceElevated, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, maxHeight: '85%' },
+  sheetTitle: { fontSize: 18, fontWeight: '800', color: Colors.textPrimary, marginBottom: 16 },
+  fieldLabel: { fontSize: 12, fontWeight: '700', color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6, marginTop: 14 },
+  fieldInput: { backgroundColor: Colors.surface, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: Colors.textPrimary, borderWidth: 1, borderColor: Colors.border },
+  dietChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  dietChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 100, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border },
+  dietChipActive: { backgroundColor: Colors.primaryDim, borderColor: Colors.primary },
+  dietChipText: { fontSize: 13, color: Colors.textSecondary, fontWeight: '500' },
+  dietChipTextActive: { color: Colors.primary, fontWeight: '700' },
+  restrictionChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  restrictionChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border },
+  restrictionChipActive: { backgroundColor: Colors.primaryDim, borderColor: Colors.primary },
+  restrictionChipText: { fontSize: 12, color: Colors.textSecondary },
+  restrictionChipTextActive: { color: Colors.primary, fontWeight: '600' },
+  sheetActions: { flexDirection: 'row', gap: 10, marginTop: 20 },
+  sheetCancel: { flex: 1, borderWidth: 1, borderColor: Colors.border, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
+  sheetCancelText: { fontSize: 15, color: Colors.textSecondary, fontWeight: '600' },
+  sheetSave: { flex: 2, backgroundColor: Colors.primary, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
+  sheetSaveText: { fontSize: 15, color: '#000', fontWeight: '800' },
 });

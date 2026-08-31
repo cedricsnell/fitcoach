@@ -194,3 +194,17 @@ export interface RenphoData {
   bmi: number;
   bmr: number;
 }
+
+// ── Household ─────────────────────────────────────────────────────────────────
+
+export interface HouseholdMember {
+  id: string;
+  user_id: string;
+  name: string;
+  height_cm?: number;
+  weight_kg?: number;
+  goal?: FitnessGoal;
+  diet_type?: DietType;
+  dietary_restrictions?: string[];
+  created_at: string;
+}
